@@ -4,3 +4,6 @@ streamlit
 pandas
 openpyxl
 httpx
+fastapi
+uvicorn
+python-multipart
