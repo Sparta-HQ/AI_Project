@@ -1,0 +1,22 @@
+# Секретные ключи и переменные окружения
+cluch.env
+.env
+
+# Виртуальное окружение Python
+venv/
+.venv/
+env/
+
+# Кэш Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Настройки редактора
+.vscode/
+.idea/
+
+# Временные файлы данных и таблиц
+*.xlsx
+*.csv
+!example_leads.csv

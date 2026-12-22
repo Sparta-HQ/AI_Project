@@ -1,0 +1,6 @@
+﻿gigachat
+python-dotenv
+streamlit
+pandas
+openpyxl
+httpx
