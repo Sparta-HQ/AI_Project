@@ -1,5 +1,10 @@
+import io
+import json
+import os
+import pandas as pd
 from fastapi import FastAPI, Form, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from gigachat import GigaChat
 from parser import parse_lead
 from notifier import send_max_notification
 
@@ -44,7 +49,6 @@ async def submit_lead(
         if not lead_data.get("service_type"):
             lead_data["service_type"] = topic
     except Exception:
-        # Страховка: если нейросеть ответила с задержкой, заявка всё равно дойдёт
         lead_data = {
             "client_name": client_name or "Не указано",
             "phone": None,
@@ -76,3 +80,72 @@ async def submit_lead(
     if ok:
         return {"success": True, "message": "Заявка обработана ИИ и отправлена разработчику!"}
     return {"success": False, "message": status_msg}
+
+
+@app.post("/parse-price")
+async def parse_price(
+    recipient_email: str = Form(""),
+    file: UploadFile = File(...),
+):
+    try:
+        raw_bytes = await file.read()
+        fname = (file.filename or "price.csv").lower()
+
+        if fname.endswith(".csv"):
+            try:
+                df = pd.read_csv(io.BytesIO(raw_bytes), sep=None, engine="python")
+            except Exception:
+                df = pd.read_csv(io.BytesIO(raw_bytes), sep=";", encoding="cp1251")
+        else:
+            df = pd.read_excel(io.BytesIO(raw_bytes))
+
+        # Берём первые 40 строк, чтобы уложиться в быстрый ответ
+        df_sample = df.fillna("").head(40)
+        table_text = df_sample.to_csv(index=False)
+
+        prompt = (
+            "Ты AI-аналитик отдела маркетплейсов. Разбери сырой прайс поставщика и приведи товары к единому стандарту.\n"
+            "Верни СТРОГО валидный JSON-массив объектов (без markdown и пояснений), где у каждого товара поля:\n"
+            '{"sku": "артикул или код", "name": "чистое название товара", "category": "категория", '
+            '"price": "цена числом или 0", "stock": "остаток числом или 0", "issue": "проблема (например: Нет в наличии / Цена не указана / ОК)"}\n\n'
+            f"Исходная таблица:\n{table_text[:9000]}"
+        )
+
+        api_key = os.getenv("GIGACHAT_API_KEY", "").strip()
+        items = []
+
+        if api_key:
+            with GigaChat(credentials=api_key, model="GigaChat-2", verify_ssl_certs=False) as giga:
+                resp = giga.chat(prompt)
+                content = resp.choices[0].message.content.strip()
+                if "```" in content:
+                    content = content.split("```")[1]
+                    if content.startswith("json"):
+                        content = content[4:]
+                items = json.loads(content.strip())
+
+        # Уведомляем тебя в MAX, что кто-то протестировал AI-обработчик прайсов
+        try:
+            send_max_notification(
+                lead_data={
+                    "client_name": "Тест AI-обработчика прайсов",
+                    "phone": None,
+                    "email": recipient_email or "Почта не указана",
+                    "service_type": f"Разбор файла: {file.filename} ({len(items)} поз.)",
+                    "budget": "Демо для работодателя",
+                    "urgency": "Высокая",
+                    "summary": f"Пользователь загрузил прайс {file.filename}, GigaChat разобрал {len(items)} позиций.",
+                },
+                source_label="Демо-лендинг Маркетплейсы",
+            )
+        except Exception:
+            pass
+
+        return {
+            "success": True,
+            "filename": file.filename,
+            "total_rows": len(df),
+            "items": items,
+        }
+    except Exception as e:
+        return {"success": False, "message": f"Ошибка обработки файла: {str(e)}"}
