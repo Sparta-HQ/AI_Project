@@ -7,3 +7,4 @@ httpx
 fastapi
 uvicorn
 python-multipart
+python-calamine
