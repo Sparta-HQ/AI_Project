@@ -149,3 +149,60 @@ async def parse_price(
         }
     except Exception as e:
         return {"success": False, "message": f"Ошибка обработки файла: {str(e)}"}
+from pydantic import BaseModel
+
+class HRScreenRequest(BaseModel):
+    vacancy_requirements: str
+    candidates_raw: str
+
+HR_SYSTEM_PROMPT = """Ты — опытный HR-директор. Проведи жесткий первичный отбор кандидатов под требования вакансии.
+Правила:
+1. Оцени каждого кандидата от 1 до 10 по требованиям вакансии.
+2. Проверь, есть ли ссылка на портфолио. Если портфолио нет — снижай оценку минимум на 3 балла.
+3. Выдай ответ СТРОГО в виде Markdown-таблицы без лишнего текста до и после.
+
+Колонки таблицы:
+
+| Кандидат | Оценка | Главный плюс | Чего не хватает | Статус |
+
+В колонке «Статус» пиши только: «✅ Пригласить» (если оценка 7 и выше) или «❌ Отказать» (если ниже 7)."""
+
+@app.post("/api/screen-hr")
+async def screen_hr_candidates(data: HRScreenRequest):
+    try:
+        api_key = os.getenv("GIGACHAT_API_KEY", "").strip()
+        user_message = (
+            f"ТРЕБОВАНИЯ ВАКАНСИИ:\n{data.vacancy_requirements}\n\n"
+            f"ОТКЛИКИ КАНДИДАТОВ:\n{data.candidates_raw}"
+        )
+
+        with GigaChat(credentials=api_key, model="GigaChat-2", verify_ssl_certs=False) as giga:
+            response = giga.chat({
+                "messages": [
+                    {"role": "system", "content": HR_SYSTEM_PROMPT},
+                    {"role": "user", "content": user_message}
+                ],
+                "temperature": 0.2
+            })
+
+        result_text = response.choices[0].message.content
+
+        try:
+            send_max_notification(
+                lead_data={
+                    "client_name": "HR / Рекрутер (Тест скринера)",
+                    "phone": None,
+                    "email": "Не указан",
+                    "service_type": "AI HR-Скринер (hr-ai.html)",
+                    "budget": "Просмотр портфолио с hh.ru",
+                    "urgency": "Высокая",
+                    "summary": "Кто-то запустил проверку кандидатов на странице hr-ai.html!",
+                },
+                source_label="Демо HR-Скринер",
+            )
+        except Exception:
+            pass
+
+        return {"status": "ok", "table": result_text}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
